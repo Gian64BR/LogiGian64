@@ -1,16 +1,41 @@
-# LogiGian64 0.3.1 — Macros y asignaciones
+<p align="center">
+  <img src="assets/logigian64-logo.png" width="108" alt="Icono de LogiGian64">
+</p>
 
-Aplicación independiente para Windows 10/11 x64, con un espacio de trabajo negro,
-panel lateral y asignación de macros sobre la imagen del periférico.
+<h1 align="center">LogiGian64</h1>
 
-## Abrir
+<p align="center">Crea macros, guárdalas en perfiles y asígnalas directamente sobre la imagen de tu ratón o teclado.</p>
+
+<p align="center">
+  <a href="https://github.com/Gian64BR/LogiGian64/releases/latest"><strong>Descargar</strong></a>
+  · <a href="#instalación">Instalación</a>
+  · <a href="#crear-y-asignar-una-macro">Guía rápida</a>
+  · <a href="docs/media/logigian64-social.png">Imagen para compartir</a>
+  · <a href="LICENSE">Licencia MIT</a>
+</p>
+
+<p align="center"><strong>Windows 10/11 x64</strong> · <strong>Linux x64</strong> (versión de prueba)</p>
+
+<p align="center">
+  <a href="docs/media/logigian64-asignaciones.png"><img src="docs/media/logigian64-asignaciones.png" width="960" alt="Pantalla de asignaciones de LogiGian64 con un Logitech G502 HERO y macros de ejemplo"></a>
+  <br>
+  <sub>Vista de asignaciones en Windows con un perfil de demostración.</sub>
+</p>
+
+## Instalación
+
+### Windows
 
 Descarga **LogiGian64-Setup.exe** desde [Releases](https://github.com/Gian64BR/LogiGian64/releases/latest) y sigue el asistente. Se instala para tu usuario, incluye desinstalador y permite crear un acceso directo.
 
 También puedes descargar el ZIP portable, extraerlo y ejecutar `LogiGian64.exe`.
 No requiere instalar Python en el equipo de destino.
 
-## Linux (versión de prueba)
+Versión de prueba para Windows 10/11 x64. El instalador no tiene firma digital;
+Windows puede mostrar un aviso de editor desconocido. Comprueba los archivos con
+`Get-FileHash .\LogiGian64-Setup.exe -Algorithm SHA256` y el archivo SHA256SUMS.txt de la Release.
+
+### Linux (versión de prueba)
 
 Windows y Linux comparten la versión **0.3.1** y se distribuyen en
 [una sola Release](https://github.com/Gian64BR/LogiGian64/releases/latest).
@@ -22,10 +47,6 @@ macOS todavía no está implementado.
 
 Las próximas actualizaciones mantendrán una versión y una Release para ambas
 plataformas. Consulta [cómo preparar una publicación conjunta](RELEASING.md).
-
-Versión de prueba para Windows 10/11 x64. El instalador no tiene firma digital;
-Windows puede mostrar un aviso de editor desconocido. Comprueba los archivos con
-`Get-FileHash .\LogiGian64-Setup.exe -Algorithm SHA256` y el archivo SHA256SUMS.txt de la Release.
 
 ## Crear y asignar una macro
 

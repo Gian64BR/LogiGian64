@@ -20,6 +20,7 @@ from .timeline import TimelineBlock, TimelineTrack, FlowLayout, timeline_tokens,
 from .dialogs import AddActionDialog, DelayDialog
 from . import windows as win
 from .aster import bind_session_devices, workplace_number
+from .session_mouse import SESSION_MOUSE, SessionMouseHook
 from .studio_widgets import ConnectionLabel, ProfileCard
 
 
@@ -231,10 +232,11 @@ class StudioWindow(MainWindow):
         layout = QVBoxLayout(page)
         row = QHBoxLayout()
         row.addStretch()
-        self.aster_button = button('Vincular periféricos ASTER', self.configure_aster_devices)
-        self.aster_button.hide()
-        row.addWidget(self.aster_button)
-        row.addWidget(button("↻  Detectar dispositivos", self.refresh_devices))
+        self._aster_observed_inputs = {}
+        self.aster_active = False
+        self.session_mouse_hook = None
+        self.events.session_mouse.connect(self.on_session_mouse, Qt.ConnectionType.QueuedConnection)
+        row.addWidget(button("↻  Detectar dispositivos", self.detect_devices))
         layout.addLayout(row)
         layout.addSpacing(28)
         scroll = QScrollArea()
@@ -250,16 +252,17 @@ class StudioWindow(MainWindow):
         layout.addWidget(self.device_count, 0, Qt.AlignmentFlag.AlignRight)
         self.stack.addWidget(page)
 
-    def refresh_devices(self):
+    def refresh_devices(self, *, include_inventory=False):
+        self.aster_workplace = workplace_number()
         try:
-            detected = win.enumerate_devices()
+            detected = win.enumerate_devices(include_inventory=include_inventory or self.aster_workplace is not None,
+                                             observed_inputs=self._aster_observed_inputs.items())
         except OSError as error:
             self.status(str(error))
-            return
-        self.aster_workplace = workplace_number() if any(d.aster_input for d in detected) else None
-        self.aster_inventory = [d for d in detected if d.inventory_only]
-        self.aster_kinds = {d.kind for d in detected if d.aster_input}
-        self.aster_button.setVisible(bool(self.aster_kinds))
+            return False
+        self.aster_active = (self.aster_workplace is not None or any(d.aster_input for d in detected) or
+                             any(win.is_aster_input(path) for path in win.present_interface_paths(win.INPUT_INTERFACES['mouse'])))
+        self.device_inventory = [d for d in detected if not d.aster_input and not d.virtual]
         previous_routes = {(d.id, tuple(d.handles)) for d in self.devices if d.aster_input}
         self.devices = bind_session_devices(detected, self.aster_selections())
         current_routes = {(d.id, tuple(d.handles)) for d in self.devices if d.aster_input}
@@ -276,9 +279,9 @@ class StudioWindow(MainWindow):
             self.cards.addWidget(card, index // 3, index % 3)
         if not self.devices:
             self.cards.addWidget(label("Conecta un ratón o teclado y pulsa Detectar dispositivos.", "muted"), 0, 0)
-        self.device_count.setText(f"{len(self.devices)} periféricos detectados")
+        self.device_count.setText(f"{len(self.devices)} periféricos")
         if self.device:
-            current = next((d for d in self.devices if d.id == self.device.id and not d.inventory_only), None)
+            current = next((d for d in self.devices if d.id == self.device.id and d.configurable), None)
             self.connection_label.setText("● CONECTADO" if current else "○ DESCONECTADO")
             if current:
                 renamed = (self.device.name, self.device.button_count) != (current.name, current.button_count)
@@ -286,49 +289,154 @@ class StudioWindow(MainWindow):
                 self.device_title.setText(current.name)
                 if renamed:
                     self.canvas.configure(current, self.canvas.names)
+                if self.learning and self.learning.device.id == current.id:
+                    self.learning.update_device(current)
             else:
                 self.stop_all()
-                if any(d.id == self.device.id for d in self.aster_inventory):
+                if self.learning:
+                    self.learning.reject()
+                if any(d.id == self.device.id for d in self.device_inventory):
                     self.go_home()
         self.schedule_auto_g502()
+        self.sync_session_mouse()
+        return True
+
+    def on_input(self, handle, event):
+        kind = {'mouse': 'mouse', 'key': 'keyboard', 'wheel': 'mouse'}.get(event.get('type'))
+        if (kind and handle and self.aster_active and
+                not any(handle in d.handles for d in self.devices) and win.is_aster_input(win.raw_name(handle))):
+            self._aster_observed_inputs[handle] = kind
+            self.refresh_devices()
+        super().on_input(handle, event)
+
+    def sync_session_mouse(self):
+        device = next((d for d in self.devices if d.uses_session_mouse), None)
+        needs_hook = device and not self._closing and (
+            self.learning and self.learning.device.id == device.id or
+            self.armed.isChecked() and any(binding['enabled'] and binding['device_id'] == device.id and
+                                          binding['trigger']['type'] == 'mouse' for binding in self.store.active['bindings']))
+        if self.session_mouse_hook and (not needs_hook or self.session_mouse_hook[0] != device.id):
+            _, hook = self.session_mouse_hook
+            self.session_mouse_hook = None
+            hook.close()
+        if not self.session_mouse_hook and needs_hook:
+            identity = device.id
+            hook = SessionMouseHook(lambda event: self.events.session_mouse.emit((identity, event)))
+            try:
+                hook.start()
+            except OSError as error:
+                hook.close()
+                self.status(f'No se pudo escuchar el ratón del puesto: {error}')
+                return False
+            self.session_mouse_hook = (identity, hook)
+        return True
+
+    def on_session_mouse(self, packet):
+        identity, event = packet
+        device = self.input_device(SESSION_MOUSE)
+        if device and device.id == identity:
+            super().on_input(SESSION_MOUSE, event)
+
+    def input_device(self, handle):
+        if handle == SESSION_MOUSE:
+            if self._closing or not self.session_mouse_hook:
+                return None
+            identity = self.session_mouse_hook[0]
+            return next((d for d in self.devices if d.id == identity and d.uses_session_mouse), None)
+        return super().input_device(handle)
+
+    def closeEvent(self, event):
+        super().closeEvent(event)
+        if self._closing:
+            self.sync_session_mouse()
 
     def aster_selections(self):
         if self.aster_workplace is None:
             return getattr(self, '_aster_session_selections', {})
         settings = self.preferences()
         return {kind: settings.value(f'aster/{self.aster_workplace}/{kind}', '', type=str)
-                for kind in self.aster_kinds}
+                for kind in ('mouse', 'keyboard')}
 
-    def configure_aster_devices(self):
+    def detect_devices(self):
+        if not self.refresh_devices(include_inventory=True):
+            return
         dialog = QDialog(self)
-        workplace = f'puesto {self.aster_workplace}' if self.aster_workplace else 'esta sesión'
-        dialog.setWindowTitle(f'ASTER · {workplace}')
+        dialog.setWindowTitle('Detectar dispositivos')
+        dialog.setMinimumWidth(650)
         layout = QFormLayout(dialog)
-        layout.addRow(label('Selecciona el ratón y el teclado asignados a este puesto en ASTER. '
-                            'LogiGian64 usará sus modelos para configurar la entrada de la sesión.', 'muted', True))
+        if self.aster_active:
+            workplace = f'al puesto {self.aster_workplace}' if self.aster_workplace else 'a esta sesión'
+            layout.addRow(label(f'Elige el ratón y el teclado asignados {workplace} en ASTER. '
+                                'La lista incluye los periféricos de todo el equipo.', 'muted', True))
+            if self.aster_workplace is None:
+                layout.addRow(label('ASTER no informó el número de puesto. El vínculo se usará mientras LogiGian64 esté abierto.', 'muted', True))
         choices = {}
         previous = self.aster_selections()
-        for kind, caption in (('mouse', 'Ratón'), ('keyboard', 'Teclado')):
-            if kind not in self.aster_kinds:
-                continue
-            combo = QComboBox()
-            combo.addItem('Entrada genérica de ASTER', '')
-            for device in self.aster_inventory:
+
+        def fill(kind, identity):
+            combo = choices[kind]
+            combo.clear()
+            caption = 'Usar detección automática' if self.aster_active else 'Selecciona un periférico'
+            combo.addItem(caption, '')
+            for device in self.device_inventory:
                 if device.kind == kind:
-                    combo.addItem(f'{device.name} ({device.vid}:{device.pid})', device.id)
-            identity = previous.get(kind, '')
+                    combo.addItem(f'{device.name} ({device.vid}:{device.pid})' if device.vid else device.name, device.id)
             selected = combo.findData(identity)
-            if selected == -1:
+            if identity and selected == -1:
                 combo.addItem('Periférico guardado · desconectado', identity)
                 selected = combo.count() - 1
-            combo.setCurrentIndex(selected)
+            combo.setCurrentIndex(max(selected, 0))
+
+        def scan(kind):
+            selected = {role: combo.currentData() for role, combo in choices.items()}
+            if self.refresh_devices(include_inventory=True):
+                for role, identity in selected.items():
+                    fill(role, identity)
+                choices[kind].showPopup()
+
+        def selected_device(kind):
+            identity = choices[kind].currentData()
+            return next((d for d in self.device_inventory if d.kind == kind and d.id == identity), None)
+
+        def identify(kind):
+            device = selected_device(kind)
+            if device and self.edit_device_identity(device, dialog):
+                fill(kind, device.id)
+
+        def configure(kind):
+            device = selected_device(kind)
+            if device and not device.inventory_only:
+                dialog.accept()
+                self.open_device(device)
+
+        for kind, caption in (('mouse', 'Ratón'), ('keyboard', 'Teclado')):
+            combo = QComboBox()
             choices[kind] = combo
-            layout.addRow(caption, combo)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+            fill(kind, previous.get(kind, ''))
+            row = QHBoxLayout()
+            row.addWidget(button(f'Detectar {caption.lower()}', lambda checked=False, role=kind: scan(role)))
+            row.addWidget(combo, 1)
+            identify_button = button('Identificar modelo', lambda checked=False, role=kind: identify(role))
+            row.addWidget(identify_button)
+            combo.currentIndexChanged.connect(lambda index, role=kind, control=identify_button:
+                                              control.setEnabled(selected_device(role) is not None))
+            identify_button.setEnabled(selected_device(kind) is not None)
+            if not self.aster_active:
+                configure_button = button('Configurar', lambda checked=False, role=kind: configure(role))
+                def update_configure(index, role=kind, control=configure_button):
+                    device = selected_device(role)
+                    control.setEnabled(bool(device and not device.inventory_only))
+                combo.currentIndexChanged.connect(update_configure)
+                update_configure(0)
+                row.addWidget(configure_button)
+            layout.addRow(row)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        if self.aster_active:
+            buttons.addButton('Asignar a este puesto', QDialogButtonBox.ButtonRole.AcceptRole)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         layout.addRow(buttons)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        if dialog.exec() != QDialog.DialogCode.Accepted or not self.aster_active:
             return
         selections = {kind: combo.currentData() for kind, combo in choices.items()}
         if selections == previous:
@@ -349,7 +457,8 @@ class StudioWindow(MainWindow):
             if settings.status() != QSettings.Status.NoError:
                 self.error('No se pudo guardar el vínculo de este puesto de ASTER.')
                 return
-        self.refresh_devices()
+        if self.refresh_devices(include_inventory=True):
+            self.status('Selección guardada. Pulsa un botón del ratón o una tecla si la entrada figura como pendiente.')
 
     def build_detail(self):
         page = QWidget()
@@ -647,7 +756,7 @@ class StudioWindow(MainWindow):
         self.stack.addWidget(page)
 
     def open_device(self, device):
-        if device.inventory_only:
+        if not device.configurable:
             return
         super().open_device(device)
         self.lighting_panel.load_device(device)
@@ -659,23 +768,28 @@ class StudioWindow(MainWindow):
         self.keyboard_macro_button.setVisible(device.kind == 'keyboard')
         self.device_notice.setText('Solo F1–F12 pueden activar macros. Las demás teclas no se reasignan. La función original de Windows también permanece activa.' if device.kind == 'keyboard' else
             'G502: cierra G HUB y su agente antes de activar el control directo. Los cambios del ratón son temporales.' if (device.vid, device.pid) == ('046D', 'C08B') else
+            'Pulsa el botón físico durante la asignación. Se comprobará en la entrada de ratón del puesto ASTER.' if device.uses_session_mouse else
             (f'Windows informa {device.button_count} botones. ' if device.button_count else 'Windows no informa la cantidad de botones. ') +
             'Clic izquierdo y derecho protegidos. Las macros conservan la acción original del botón.')
         self.refresh_bindings()
 
     def identify_device_model(self):
-        if not self.device:
-            return
+        if self.device and self.edit_device_identity(self.device, self):
+            self.device_title.setText(self.device.name)
+            self.refresh_devices()
+            self.status('Modelo identificado: ' + self.device.name)
+
+    def edit_device_identity(self, device, parent):
         from .device_identity import save_identity
-        dialog = QDialog(self)
+        dialog = QDialog(parent)
         dialog.setWindowTitle('Identificar periférico')
         dialog.setMinimumWidth(440)
         layout = QVBoxLayout(dialog)
-        layout.addWidget(label(f'USB {self.device.vid}:{self.device.pid}', 'eyebrow'))
+        layout.addWidget(label(f'USB {device.vid}:{device.pid}' if device.vid else device.name, 'eyebrow'))
         layout.addWidget(label('Indica el fabricante y modelo de este periférico. Se guardan solo para esta unidad; no cambia sus funciones.', 'muted', True))
         form = QFormLayout()
-        maker = QLineEdit(self.device.manufacturer)
-        model_name = self.device.name
+        maker = QLineEdit(device.manufacturer)
+        model_name = device.name
         if maker.text() and model_name.casefold().startswith(maker.text().casefold() + ' '):
             model_name = model_name[len(maker.text()) + 1:]
         model = QLineEdit(model_name)
@@ -691,7 +805,7 @@ class StudioWindow(MainWindow):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         def save():
             try:
-                save_identity(self.device, maker.text(), model.text(), remember_ports=remember.isChecked())
+                save_identity(device, maker.text(), model.text(), remember_ports=remember.isChecked())
             except (OSError, ValueError) as error:
                 self.error(str(error))
                 return
@@ -699,10 +813,7 @@ class StudioWindow(MainWindow):
         buttons.accepted.connect(save)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.device_title.setText(self.device.name)
-            self.refresh_devices()
-            self.status('Modelo identificado: ' + self.device.name)
+        return dialog.exec() == QDialog.DialogCode.Accepted
 
     def change_view(self, side):
         self.canvas.side = side
@@ -758,6 +869,7 @@ class StudioWindow(MainWindow):
         self.binding_list.blockSignals(False)
         self.update_keyboard_macro_action()
         self.sync_g502()
+        self.sync_session_mouse()
 
     def keyboard_macro_binding(self, slot):
         from .keyboard_support import FUNCTION_KEYS
@@ -1123,11 +1235,6 @@ class StudioWindow(MainWindow):
         self.assign_macro_target(slot, macro_id)
 
     def assign_macro_target(self, slot, macro_id=""):
-        if self.device and self.device.kind == 'mouse' and self.device.button_count is not None and (self.device.vid, self.device.pid) != ('046D', 'C08B'):
-            minimum = {'Principal': 1, 'Secundario': 2, 'Central': 3, 'Lateral 4': 4, 'Lateral 5': 5}.get(slot)
-            if minimum is None or minimum > self.device.button_count:
-                self.status('Ese botón no está disponible en este ratón.')
-                return
         from .keyboard_support import FUNCTION_KEYS
         if self.device and self.device.kind == 'keyboard' and slot not in FUNCTION_KEYS:
             self.status('Solo F1–F12 admiten asignación de macros.')
@@ -1138,6 +1245,13 @@ class StudioWindow(MainWindow):
         if slot in PROTECTED_SLOTS:
             self.status("Clic izquierdo y derecho protegidos: no admiten macros.")
             return
+        if self.device and self.device.kind == 'mouse' and (self.device.vid, self.device.pid) != ('046D', 'C08B'):
+            button = win.MOUSE_MACRO_TARGETS.get(slot)
+            minimum = {'middle': 3, 'x1': 4, 'x2': 5}.get(button)
+            if minimum is None or (not self.device.aster_input and self.device.button_count is not None and
+                                   minimum > self.device.button_count and (self.device.vid, self.device.pid) != ('30FA', '0400')):
+                self.status('Ese botón no está disponible en este ratón.')
+                return
         if not self.device or not self.leave_editor():
             return
         from .macro_engine import MacroEngine
@@ -1159,6 +1273,8 @@ class StudioWindow(MainWindow):
         dialog = LearnBindingDialog(self, self.device, macros, slot, macro_id)
         self.learning = dialog
         try:
+            if self.device.uses_session_mouse and not self.sync_session_mouse():
+                dialog.hint.setText('Windows no pudo activar la entrada del ratón de este puesto.')
             accepted = dialog.exec() == QDialog.DialogCode.Accepted
         finally:
             self.learning = None
@@ -1179,6 +1295,7 @@ class StudioWindow(MainWindow):
             assignments.append(binding)
             self.persist()
             self.refresh_bindings()
+        self.sync_session_mouse()
 
     def remove_binding(self):
         self.stop_all()
@@ -1188,6 +1305,7 @@ class StudioWindow(MainWindow):
     def armed_changed(self, armed):
         super().armed_changed(armed)
         self.sync_g502()
+        self.sync_session_mouse()
 
     def sync_g502(self):
         if self.g502 and self.g502.ready:

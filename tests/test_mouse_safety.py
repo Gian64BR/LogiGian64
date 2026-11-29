@@ -10,6 +10,7 @@ from nexus.core import Store, new_profile, validate_profile
 from nexus.studio import StudioWindow
 from nexus.studio_widgets import LearnBindingDialog
 from nexus.windows import Device
+from nexus.session_mouse import MouseHookPacket, mouse_button_event
 
 
 class MouseSafetyTests(unittest.TestCase):
@@ -28,6 +29,54 @@ class MouseSafetyTests(unittest.TestCase):
         self.assertEqual(len(clean['macros']), 1)
         self.assertEqual([b['trigger']['button'] for b in clean['bindings']], [3])
         self.assertEqual([c['button'] for c in clean['disabled_controls']], [4])
+
+    def test_pending_aster_mouse_learns_and_plays_only_the_confirmed_lateral_button(self):
+        with tempfile.TemporaryDirectory() as directory, patch('nexus.studio.SessionMouseHook') as hooks:
+            store = Store(Path(directory))
+            macro = {'id':'m', 'name':'Macro', 'events':[
+                {'type':'key', 'vk':65, 'scan':30, 'down':down, 'delay_ms':0} for down in (True, False)]}
+            store.active['macros'].append(macro)
+            window = StudioWindow(store)
+            try:
+                mouse = Device('knup', 'KNUP KP-V84', 'mouse', 'KNUP', '30FA', '0400', [], [],
+                               button_count=3, inventory_only=True, aster_input=True)
+                window.devices = [mouse]
+                window.open_device(mouse)
+                self.assertIs(window.device, mouse)
+
+                def press_and_save(dialog):
+                    self.assertFalse(dialog.save_button.isEnabled())
+                    window.on_session_mouse(('other', {'type':'mouse','button':'x1','down':True}))
+                    window.on_session_mouse(('knup', {'type':'mouse','button':'x1','down':False}))
+                    self.assertFalse(dialog.save_button.isEnabled())
+                    window.on_session_mouse(('knup', {'type':'mouse','button':'x1','down':True}))
+                    self.assertFalse(dialog.save_button.isEnabled())
+                    window.on_session_mouse(('knup', {'type':'mouse','button':'x1','down':False}))
+                    self.assertTrue(dialog.save_button.isEnabled())
+                    dialog.save_button.click()
+                    return dialog.result()
+
+                with patch.object(LearnBindingDialog, 'exec', new=press_and_save):
+                    window.assign_macro_target('Lateral 4', 'm')
+                self.assertEqual(Store(Path(directory)).active['bindings'][0]['trigger'], {'type':'mouse','button':'x1'})
+                hooks.return_value.start.assert_called_once()
+                with patch.object(window.player, 'press') as play:
+                    for button in ('x2', 'x1'):
+                        window.on_session_mouse(('knup', {'type':'mouse','button':button,'down':True}))
+                    play.assert_called_once_with(('knup', 'mouse', None, 'x1'), macro)
+                window.armed.setChecked(False)
+                hooks.return_value.close.assert_called_once()
+            finally:
+                window.exit_application()
+
+    def test_session_mouse_ignores_injected_events_and_primary_buttons(self):
+        packet = MouseHookPacket()
+        packet.data = 2 << 16
+        self.assertEqual(mouse_button_event(0x20B, packet), {'type':'mouse','button':'x2','down':True})
+        self.assertEqual(mouse_button_event(0x20C, packet), {'type':'mouse','button':'x2','down':False})
+        self.assertIsNone(mouse_button_event(0x201, packet))
+        packet.flags = 1
+        self.assertIsNone(mouse_button_event(0x20B, packet))
 
     def test_primary_targets_and_physical_calibration_are_blocked(self):
         with tempfile.TemporaryDirectory() as directory:

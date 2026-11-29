@@ -28,13 +28,27 @@ def workplace_number():
 def bind_session_devices(devices, selections):
     inventory = {device.id: device for device in devices if device.inventory_only}
     result = []
+    live_models = {device.id for device in devices if not device.inventory_only and not device.aster_input}
+    linked = {}
     for device in devices:
         if device.inventory_only:
             continue
         if device.aster_input:
             model = inventory.get(selections.get(device.kind))
             if model and model.kind == device.kind:
+                if device.kind in linked:
+                    current = linked[device.kind]
+                    current.handles.extend(handle for handle in device.handles if handle not in current.handles)
+                    current.button_count = max(current.button_count or 0, device.button_count or 0) or None
+                    continue
                 device = replace(model, handles=device.handles.copy(), button_count=device.button_count,
                                  inventory_only=False, aster_input=True)
+                linked[device.kind] = device
+            elif selections.get(device.kind) in live_models:
+                continue
         result.append(device)
+    for kind, identity in selections.items():
+        model = inventory.get(identity)
+        if kind not in linked and model and model.kind == kind:
+            result.append(replace(model, aster_input=True))
     return result

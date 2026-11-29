@@ -26,6 +26,7 @@ from .dialogs import AddActionDialog, BindingDialog
 
 class Events(QObject):
     input = Signal(object, object)
+    session_mouse = Signal(object)
     changed = Signal()
     finished = Signal(str)
     error = Signal(str)
@@ -555,7 +556,7 @@ class MainWindow(QMainWindow):
                     self.finish_recording()
 
     def open_device(self, device):
-        if device.inventory_only or not self.leave_editor():
+        if not device.configurable or not self.leave_editor():
             return
         self.device = device
         self.device_title.setText(device.name)
@@ -1335,8 +1336,7 @@ class MainWindow(QMainWindow):
             return
         if event["type"] not in ("key", "mouse", "gbutton"):
             return
-        device = (self.g502.device if self.g502 and handle == self.g502.handle else
-                  next((d for d in self.devices if handle in d.handles), None))
+        device = self.input_device(handle)
         if not device:
             return
         from .keyboard_support import function_key
@@ -1376,6 +1376,11 @@ class MainWindow(QMainWindow):
                     except ValueError as error:
                         self.status(str(error))
                 break
+
+    def input_device(self, handle):
+        if self.g502 and handle == self.g502.handle:
+            return self.g502.device
+        return next((d for d in self.devices if handle in d.handles), None)
 
     def choose_color(self):
         if not self.device:

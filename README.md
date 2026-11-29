@@ -37,7 +37,7 @@ Windows puede mostrar un aviso de editor desconocido. Comprueba los archivos con
 
 ### Linux (versión de prueba)
 
-Windows y Linux comparten la versión **0.3.3** y se distribuyen en
+Windows y Linux comparten la versión **0.3.5** y se distribuyen en
 [una sola Release](https://github.com/Gian64BR/LogiGian64/releases/latest).
 Descarga el `.exe` para Windows, el `.deb` x64 para Ubuntu 24.04/Mint 22 o el
 archivo `Linux-source.tar.gz` para instalar desde fuentes en Debian y otras versiones.
@@ -169,9 +169,15 @@ individuales. Se graban combinaciones de teclado, clic izquierdo/derecho,
 central, laterales y rueda, también dentro de Nexus. El control de inicio/fin
 de grabación queda excluido; F8 finaliza y Ctrl+Alt+F12 detiene las macros.
 
-Para ratones HID genéricos, Central y Lateral 4/5 pueden asignarse directamente
-a los botones estándar middle/x1/x2 sin calibración. Nexus recibe su entrada
-por dispositivo; no suprime la acción original Atrás/Adelante de estos ratones.
+Para asignar una macro a Central, Lateral 4 o Lateral 5 de un ratón HID genérico,
+pulsa y suelta el botón solicitado. En estos ratones, Atrás y Adelante conservan
+su acción original.
+
+En ASTER, abre **Detectar dispositivos**, selecciona el ratón y el teclado del
+puesto y elige **Asignar a este puesto**. Si Raw Input no identifica el ratón
+genérico seleccionado, sus botones central y laterales se pueden aprender mediante
+la entrada compartida del puesto. Mueve el puntero o pulsa una tecla para que
+LogiGian64 pueda detectar las entradas que ASTER comunica al usarlas por primera vez.
 
 ## Biblioteca y navegación
 

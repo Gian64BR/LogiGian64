@@ -206,7 +206,7 @@ class ApplicationTests(unittest.TestCase):
             window.finish_recording()
             window.exit_application()
 
-    def test_generic_side_assignment_is_ready_without_learning_and_runs(self):
+    def test_generic_side_assignment_requires_the_selected_physical_button_and_runs(self):
         from nexus.studio_widgets import LearnBindingDialog
         from nexus.windows import Device
         with tempfile.TemporaryDirectory() as directory:
@@ -220,6 +220,15 @@ class ApplicationTests(unittest.TestCase):
             window.devices.append(device)
             window.open_device(device)
             dialog = LearnBindingDialog(window, device, [macro], "Lateral 4")
+            self.assertFalse(dialog.save_button.isEnabled())
+            dialog.observe(2 ** 40, {'type': 'mouse', 'button': 'x1', 'down': False})
+            for handle, button_name in ((25, 'x1'), (2 ** 40, 'x2')):
+                for down in (True, False):
+                    dialog.observe(handle, {'type': 'mouse', 'button': button_name, 'down': down})
+                self.assertFalse(dialog.save_button.isEnabled())
+            dialog.observe(2 ** 40, {'type': 'mouse', 'button': 'x1', 'down': True})
+            self.assertFalse(dialog.save_button.isEnabled())
+            dialog.observe(2 ** 40, {'type': 'mouse', 'button': 'x1', 'down': False})
             self.assertTrue(dialog.save_button.isEnabled())
             self.assertEqual(dialog.trigger, {"type": "mouse", "button": "x1"})
             store.active["bindings"].append(dialog.binding())

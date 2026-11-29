@@ -5,7 +5,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QLineEdit
+from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QDialogButtonBox, QLineEdit, QPushButton
 from nexus import windows as win
 from nexus.device_identity import save_identity, load_identities, apply_identity, resolve_identities
 from nexus.core import Store
@@ -318,6 +318,59 @@ class DeviceDetectionTests(unittest.TestCase):
                 self.assertEqual(window.devices, [proxy])
             finally:
                 window.exit_application()
+
+    def test_aster_picker_saves_mouse_when_only_the_keyboard_stream_is_listed(self):
+        app = QApplication.instance() or QApplication([])
+        knup = win.Device('knup', 'KNUP KP-V84', 'mouse', 'KNUP', '30FA', '0400', [], [], inventory_only=True)
+        proxy = win.Device('session-keyboard', 'Teclado de esta sesión (ASTER)', 'keyboard', 'HID', '', '', [], [401], aster_input=True)
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(win, 'enumerate_devices', return_value=[proxy, knup]) as scan, \
+             patch('nexus.studio.workplace_number', return_value=2):
+            window = StudioWindow(Store(Path(directory)))
+            try:
+                def choose(dialog):
+                    self.assertIn('Detectar ratón', {b.text() for b in dialog.findChildren(QPushButton)})
+                    self.assertIn('Detectar teclado', {b.text() for b in dialog.findChildren(QPushButton)})
+                    mouse = next(combo for combo in dialog.findChildren(QComboBox) if combo.findData(knup.id) != -1)
+                    mouse.setCurrentIndex(mouse.findData(knup.id))
+                    dialog.accept()
+                    return dialog.result()
+                with patch.object(QDialog, 'exec', new=choose):
+                    window.detect_devices()
+                self.assertTrue(scan.call_args.kwargs['include_inventory'])
+                self.assertEqual(window.preferences().value('aster/2/mouse'), knup.id)
+                pending = next(d for d in window.devices if d.id == knup.id)
+                self.assertTrue(pending.aster_input and pending.inventory_only)
+                self.assertEqual(pending.handles, [])
+                path = r'\??\ROOT#MUTENX_DEVICE#0000#{device-interface}\MOUSE'
+                mouse_proxy = win.Device('session-mouse', 'Ratón ASTER', 'mouse', 'HID', '', '', [path], [501], aster_input=True)
+                scan.return_value = [mouse_proxy, proxy, knup]
+                with patch.object(win, 'raw_name', return_value=path):
+                    window.on_input(501, {'type': 'mouse', 'button': 'left', 'down': False})
+                self.assertEqual(dict(scan.call_args.kwargs['observed_inputs']), {501: 'mouse'})
+                active = next(d for d in window.devices if d.id == knup.id)
+                self.assertFalse(active.inventory_only)
+                self.assertEqual(active.handles, [501])
+            finally:
+                window.exit_application()
+
+    def test_inventory_and_aster_input_discovered_outside_raw_input_list(self):
+        mouse_interface = win.INPUT_INTERFACES['mouse']
+        aster = rf'\??\ROOT#MUTENX_DEVICE#0000#{{{mouse_interface}}}\MOUSE'
+        knup = r'\\?\HID#VID_30FA&PID_0400#instance'
+        interfaces = {mouse_interface: [f'{knup}#{{{mouse_interface}}}'],
+                      win.HID_INTERFACE: [f'{knup}#{{{win.HID_INTERFACE}}}']}
+        with patch.object(win, 'raw_input_devices', side_effect=OSError('Unavailable')), \
+             patch.object(win, 'raw_name', return_value=aster), \
+             patch.object(win, 'present_interface_paths', side_effect=lambda guid: interfaces.get(guid, [])), \
+             patch.object(win, 'device_strings', return_value=('', '')), \
+             patch.object(win, 'device_ancestry', return_value=[]), \
+             patch.object(win, 'mouse_button_count', return_value=3), \
+             patch('nexus.device_identity.load_identities', return_value={}):
+            inventory = win.enumerate_devices(include_inventory=True)
+            detected = win.enumerate_devices(include_inventory=True, observed_inputs=[(501,'mouse')])
+        self.assertEqual([(d.name, d.handles) for d in inventory], [('KNUP KP-V84', [])])
+        self.assertEqual([(d.aster_input, d.handles) for d in detected], [(True, [501]), (False, [])])
 
     def test_native_parent_walk_uses_present_nodes_and_reaches_virtual_parent(self):
         nodes = {1: 'HID\\LEAF\\INSTANCE', 2: 'LGHUBDEVICE\\VIRTUAL\\INSTANCE', 3: 'ROOT\\SYSTEM\\1'}

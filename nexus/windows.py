@@ -21,7 +21,6 @@ cfgmgr32 = C.WinDLL('cfgmgr32', use_last_error=True)
 HID_INTERFACE = '4d1e55b2-f16f-11cf-88cb-001111000030'
 INPUT_INTERFACES = {'mouse': '378de44c-56ef-11d1-bc8c-00a0c91405dd',
                     'keyboard': '884b96c3-56ef-11d1-bc8c-00a0c91405dd'}
-ASTER_INPUT_PREFIX = '\\\\?\\root#mutenx_device#'
 
 
 class RAWINPUTDEVICELIST(C.Structure):
@@ -136,6 +135,7 @@ MOUSE_FLAGS = {"left": (0x2, 0x4), "right": (0x8, 0x10), "middle": (0x20, 0x40),
                "x1": (0x80, 0x100), "x2": (0x80, 0x100)}
 MOUSE_LABELS = {"left": "Clic izquierdo", "right": "Clic derecho", "middle": "Rueda / central",
                 "x1": "Botón lateral 4", "x2": "Botón lateral 5"}
+MOUSE_MACRO_TARGETS = {'Central': 'middle', 'Lateral 4': 'x1', 'Lateral 5': 'x2'}
 SPECIAL_KEYS = {8: "Retroceso", 9: "Tab", 13: "Enter", 16: "Shift", 17: "Ctrl", 18: "Alt",
                 20: "Bloq. Mayús", 27: "Esc", 32: "Espacio", 33: "Re Pág", 34: "Av Pág",
                 35: "Fin", 36: "Inicio", 37: "Izquierda", 38: "Arriba", 39: "Derecha", 40: "Abajo",
@@ -204,7 +204,7 @@ def registry_label(path: str) -> str:
 
 
 def container_id(path: str) -> str:
-    parts = path.replace("\\\\?\\", "").split("#")
+    parts = path.removeprefix('\\\\?\\').removeprefix('\\??\\').split('#')
     if len(parts) >= 3:
         try:
             with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Enum\\" + "\\".join(parts[:3])) as key:
@@ -279,6 +279,15 @@ class Device:
     inventory_only: bool = False
     aster_input: bool = False
 
+    @property
+    def uses_session_mouse(self):
+        return (self.inventory_only and self.aster_input and self.kind == 'mouse' and
+                (self.vid, self.pid) != ('046D', 'C08B'))
+
+    @property
+    def configurable(self):
+        return not self.inventory_only or self.uses_session_mouse
+
     def to_dict(self):
         return asdict(self)
 
@@ -332,8 +341,11 @@ def separate_input_collections(collections, identities):
     return result
 
 
-def enumerate_devices(include_virtual=False) -> list[Device]:
-    from .device_identity import load_identities, resolve_identities
+def is_aster_input(path):
+    return path.casefold().removeprefix('\\\\?\\').removeprefix('\\??\\').startswith('root#mutenx_device#')
+
+
+def raw_input_devices():
     # Retry the documented enumeration race when a device arrives during the call.
     for _ in range(4):
         count = U32()
@@ -343,11 +355,22 @@ def enumerate_devices(include_virtual=False) -> list[Device]:
         count.value += 8
         result = user32.GetRawInputDeviceList(array, C.byref(count), C.sizeof(RAWINPUTDEVICELIST))
         if result != 0xFFFFFFFF:
-            break
+            return [(int(item.handle or 0), 'mouse' if item.kind == 0 else 'keyboard')
+                    for item in array[:result] if item.kind in (0, 1)]
         if C.get_last_error() != 122:
             raise C.WinError(C.get_last_error())
     else:
         raise OSError("Los dispositivos cambian continuamente. Vuelve a actualizar.")
+
+
+def enumerate_devices(include_virtual=False, *, include_inventory=False, observed_inputs=()) -> list[Device]:
+    from .device_identity import load_identities, resolve_identities
+    try:
+        raw_inputs = raw_input_devices()
+    except OSError:
+        if not include_inventory:
+            raise
+        raw_inputs = []
     devices: dict[tuple[str, str], Device] = {}
     identities = load_identities()
     def add_collection(path, kind, handle=None):
@@ -357,8 +380,6 @@ def enumerate_devices(include_virtual=False) -> list[Device]:
             return
         match = re.search(r"vid_([0-9a-f]{4}).*?pid_([0-9a-f]{4})", path, re.I)
         vid, pid = (x.upper() for x in match.groups()) if match else ("", "")
-        if inventory_only and not vid:
-            return
         # Container ID groups composite collections without merging identical units.
         identity = hashlib.sha256(container_id(path).upper().encode()).hexdigest()[:24]
         collection = (identity, kind)
@@ -377,7 +398,7 @@ def enumerate_devices(include_virtual=False) -> list[Device]:
         if kind == "mouse" and (vid, pid) == ("30FA", "0400"):
             name = "KNUP KP-V84"
             maker = "KNUP"
-        aster_input = path.casefold().startswith(ASTER_INPUT_PREFIX)
+        aster_input = is_aster_input(path)
         if aster_input:
             name = 'Ratón de esta sesión (ASTER)' if kind == 'mouse' else 'Teclado de esta sesión (ASTER)'
         if device is None:
@@ -390,20 +411,23 @@ def enumerate_devices(include_virtual=False) -> list[Device]:
                 count = mouse_button_count(handle)
                 device.button_count = max(device.button_count or 0, count or 0) or None
 
-    for item in array[:result]:
-        if item.kind not in (0, 1):
-            continue
-        path = raw_name(item.handle)
+    for handle, kind in raw_inputs:
+        path = raw_name(handle)
         if path:
-            add_collection(path, 'mouse' if item.kind == 0 else 'keyboard', int(item.handle))
+            add_collection(path, kind, handle)
+    for handle, kind in set(observed_inputs).difference(raw_inputs):
+        path = raw_name(handle)
+        if is_aster_input(path):
+            add_collection(path, kind, handle)
 
-    if any(device.aster_input for device in devices.values()):
+    if include_inventory or any(device.aster_input for device in devices.values()):
         # ASTER routes input through session handles, while PnP enumerates the whole PC.
         # Inventory entries may belong to another workplace and never receive a raw handle.
         hid_paths = {path.rsplit('#', 1)[0].casefold(): path for path in present_interface_paths(HID_INTERFACE)}
         for kind, interface in INPUT_INTERFACES.items():
             for path in present_interface_paths(interface):
-                if path.casefold().startswith('\\\\?\\hid#'):
+                bus = path.casefold().removeprefix('\\\\?\\').removeprefix('\\??\\').partition('#')[0]
+                if bus in {'hid', 'acpi', 'usb', 'bthenum', 'bthledevice'}:
                     add_collection(hid_paths.get(path.rsplit('#', 1)[0].casefold(), path), kind)
     grouped = separate_input_collections(devices, identities)
     resolve_identities(grouped, identities)

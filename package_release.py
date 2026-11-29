@@ -14,7 +14,7 @@ from PyInstaller.utils.win32.versioninfo import read_version_info_from_executabl
 fixed=read_version_info_from_executable(str(exe)).ffi
 binary_version=(fixed.fileVersionMS>>16,fixed.fileVersionMS&65535,fixed.fileVersionLS>>16,fixed.fileVersionLS&65535)
 assert binary_version==tuple(map(int,version.split('.')))+(0,),'Recompila el ejecutable Windows para esta version'
-manifest={'name':'LogiGian64','version':version,'platform':'Windows x64','exe_bytes':exe.stat().st_size,'sha256':hashlib.sha256(exe.read_bytes()).hexdigest(),'tests_passed':160,'hardware_plugins':['G502 HERO 046D:C08B volatile host buttons'],'physical_end_to_end_verified':False}
+manifest={'name':'LogiGian64','version':version,'platform':'Windows x64','exe_bytes':exe.stat().st_size,'sha256':hashlib.sha256(exe.read_bytes()).hexdigest(),'tests_passed':164,'hardware_plugins':['G502 HERO 046D:C08B volatile host buttons'],'physical_end_to_end_verified':False}
 (root/'dist'/'manifest.json').write_text(json.dumps(manifest,indent=2),encoding='utf-8')
 for filename in ['LogiGian64-source.zip',f'LogiGian64-{version}-source.zip']:
  with zipfile.ZipFile(root/'dist'/filename,'w',zipfile.ZIP_DEFLATED) as z:

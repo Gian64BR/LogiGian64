@@ -495,7 +495,11 @@ class HubCard(QFrame):
         title_label.setMinimumHeight(48)
         layout.addWidget(title_label)
         layout.addWidget(ConnectionLabel())
-        if device.inventory_only:
+        if device.uses_session_mouse:
+            layout.addWidget(label('Entrada compartida del puesto ASTER', 'muted', True))
+        elif device.inventory_only and device.aster_input:
+            layout.addWidget(label('Asignado a este puesto · esperando señal de entrada', 'muted', True))
+        elif device.inventory_only:
             layout.addWidget(label('Inventario del equipo · puesto sin verificar', 'muted', True))
         elif device.aster_input and device.vid:
             layout.addWidget(label('Vinculado a la entrada de este puesto ASTER', 'muted', True))
@@ -506,13 +510,14 @@ class HubCard(QFrame):
         art = HardwareArt(device)
         art.setMinimumSize(160, 240)
         layout.addWidget(art, 1)
-        configure = button("SOLO INVENTARIO" if device.inventory_only else "CONFIGURAR",
+        configure = button("CONFIGURAR" if device.configurable else
+                           "ENTRADA PENDIENTE" if device.aster_input else "SOLO INVENTARIO",
                            lambda: self.selected.emit(device), True)
-        configure.setEnabled(not device.inventory_only)
+        configure.setEnabled(device.configurable)
         layout.addWidget(configure)
 
     def mouseDoubleClickEvent(self, event):
-        if not self.device.inventory_only:
+        if self.device.configurable:
             self.selected.emit(self.device)
 
 
@@ -698,6 +703,8 @@ class AssignmentCanvas(QWidget):
             if (self.device.vid, self.device.pid) != ("046D", "C08B"):
                 coords = {"Principal": (.3, .2), "Secundario": (.7, .2)}
                 count = self.device.button_count or 2
+                if self.device.aster_input:
+                    count = max(count, 5)
                 if count >= 3:
                     coords['Central'] = (.5, .28)
                 if count >= 4:
@@ -951,10 +958,11 @@ class LearnBindingDialog(QDialog):
         layout.addWidget(self.macro)
         is_g502 = (device.vid, device.pid) == ("046D", "C08B")
         self.require_g = is_g502
+        from .windows import MOUSE_MACRO_TARGETS
+        self.expected_mouse_button = MOUSE_MACRO_TARGETS.get(slot)
         self.hint = label("Pulsa y suelta ahora el botón físico " + slot + "." if device.kind == "mouse" else
                           "Pulsa y suelta la tecla que quieres asignar en este teclado.", "eyebrow", True)
         layout.addWidget(self.hint)
-        layout.addWidget(label("Se detecta el control físico; no se deduce a partir de la macro que G HUB pudiera tener asignada.", "muted", True))
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         self.save_button = buttons.button(QDialogButtonBox.StandardButton.Save)
         self.save_button.setText("GUARDAR ASIGNACIÓN")
@@ -962,11 +970,6 @@ class LearnBindingDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        standard = {"Lateral 4": "x1", "Lateral 5": "x2", "Central": "middle"}
-        if not is_g502 and device.kind == "mouse" and slot in standard:
-            self.trigger = {"type": "mouse", "button": standard[slot]}
-            self.save_button.setEnabled(True)
-            self.hint.setText("Botón estándar de Windows listo. Puedes guardar directamente o pulsar otro botón para identificarlo.")
         if device.kind == 'keyboard':
             from .keyboard_support import FUNCTION_KEYS
             if slot in FUNCTION_KEYS:
@@ -976,46 +979,48 @@ class LearnBindingDialog(QDialog):
             else:
                 self.hint.setText('Solo se permite asignar macros a F1–F12.')
 
+    def update_device(self, device):
+        if self.device.kind == 'mouse' and (self.device.handles, self.device.uses_session_mouse) != (device.handles, device.uses_session_mouse):
+            self.trigger = self.pending_trigger = None
+            self.save_button.setEnabled(False)
+            self.hint.setText(f'La entrada del ratón cambió. Pulsa y suelta {self.slot} para confirmarlo.')
+        self.device = device
+
     def observe(self, handle, event):
+        if self.device.kind == 'keyboard':
+            return
+        g = self.owner.g502
+        if self.require_g:
+            if not g or handle != g.handle or event['type'] != 'gbutton':
+                return
+        else:
+            from .session_mouse import SESSION_MOUSE
+            if event['type'] != 'mouse' or (handle not in self.device.handles and
+                                             not (self.device.uses_session_mouse and handle == SESSION_MOUSE)):
+                return
         from .safety import protected_trigger
         if protected_trigger(event):
             # Keep an already identified safe button while clicking Save/Cancel.
             # The primary click must never become the trigger itself.
-            if self.trigger is None:
-                self.pending_trigger = None
-                self.save_button.setEnabled(False)
+            if self.trigger is None and self.pending_trigger is None:
                 self.hint.setText("Clic izquierdo y derecho protegidos. Pulsa otro botón del ratón.")
             return
-        g = self.owner.g502
-        if self.require_g:
-            if not g or handle != g.handle or event["type"] != "gbutton":
-                return
-        elif handle not in self.device.handles or event["type"] not in ("key", "mouse"):
+        kind, button = event['type'], event['button']
+        if kind == 'mouse' and button != self.expected_mouse_button:
+            if event['down'] and self.trigger is None and self.pending_trigger is None:
+                from .windows import MOUSE_LABELS
+                self.hint.setText(f"Se detectó {MOUSE_LABELS.get(button, button)}. Pulsa {self.slot} para confirmarlo.")
             return
-        if self.device.kind == 'keyboard':
-            from .keyboard_support import FUNCTION_KEYS
-            if event.get('type') != 'key' or event.get('vk') != FUNCTION_KEYS.get(self.slot):
-                return
-            # F1–F12 have known virtual-key codes. Keep the selected key and
-            # unmodified trigger; Save does not require physical calibration.
-            return
-        if event["type"] == "mouse" and event["button"] not in ("middle", "x1", "x2"):
-            self.hint.setText("Este modelo genérico permite asignar los botones central y laterales. Para G1/G2 hace falta un adaptador con supresión física.")
-            return
-        kind = event["type"]
-        trigger = {"type": kind}
-        if kind == "key":
-            from .windows import modifiers, key_name
-            trigger.update(vk=event["vk"], mods=sorted(modifiers()))
-            text = key_name(event["vk"])
-        else:
-            trigger["button"] = event["button"]
-            text = f"Control físico {event['button'] + 1}" if kind == "gbutton" else event["button"]
+        trigger = {'type': kind, 'button': button}
+        text = f'Control físico {button + 1}' if kind == 'gbutton' else self.slot
         if event["down"]:
-            self.pending_trigger = trigger
+            self.pending_trigger = (handle, trigger)
+            self.trigger = None
+            self.save_button.setEnabled(False)
             self.hint.setText(text + " detectado. Suéltalo para confirmar.")
-        elif self.pending_trigger and all(trigger[k] == self.pending_trigger[k] for k in trigger if k != "mods"):
-            self.trigger = self.pending_trigger
+        elif self.pending_trigger == (handle, trigger):
+            self.pending_trigger = None
+            self.trigger = trigger
             self.save_button.setEnabled(True)
             self.hint.setText("✓  " + text + " identificado. Guarda la asignación.")
 

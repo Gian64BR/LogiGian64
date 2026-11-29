@@ -9,7 +9,8 @@ from PySide6.QtGui import QColor, QCursor
 from PySide6.QtWidgets import (QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGridLayout, QStackedWidget,
     QScrollArea, QComboBox, QCheckBox, QLineEdit, QSpinBox, QTableWidget, QAbstractItemView,
     QHeaderView, QListWidget, QInputDialog, QDialog, QMessageBox, QColorDialog, QSlider,
-    QFileDialog, QMenu, QPushButton, QApplication, QListWidgetItem, QSizePolicy, QLayout, QListView)
+    QFileDialog, QMenu, QPushButton, QApplication, QListWidgetItem, QSizePolicy, QLayout, QListView,
+    QDialogButtonBox, QFormLayout)
 
 from .app import MainWindow, panel
 from .core import MODES, MAX_EVENTS, new_id, validate_macro, DEFAULT_MACRO_COLOR, macro_label_color, macro_badge_color
@@ -18,6 +19,7 @@ from .studio_widgets import HubCard, MacroLibrary, MacroSearch, AssignmentPanel,
 from .timeline import TimelineBlock, TimelineTrack, FlowLayout, timeline_tokens, reorder_tokens, editor_events
 from .dialogs import AddActionDialog, DelayDialog
 from . import windows as win
+from .aster import bind_session_devices, workplace_number
 from .studio_widgets import ConnectionLabel, ProfileCard
 
 
@@ -229,6 +231,9 @@ class StudioWindow(MainWindow):
         layout = QVBoxLayout(page)
         row = QHBoxLayout()
         row.addStretch()
+        self.aster_button = button('Vincular periféricos ASTER', self.configure_aster_devices)
+        self.aster_button.hide()
+        row.addWidget(self.aster_button)
         row.addWidget(button("↻  Detectar dispositivos", self.refresh_devices))
         layout.addLayout(row)
         layout.addSpacing(28)
@@ -247,10 +252,20 @@ class StudioWindow(MainWindow):
 
     def refresh_devices(self):
         try:
-            self.devices = win.enumerate_devices()
+            detected = win.enumerate_devices()
         except OSError as error:
             self.status(str(error))
             return
+        self.aster_workplace = workplace_number() if any(d.aster_input for d in detected) else None
+        self.aster_inventory = [d for d in detected if d.inventory_only]
+        self.aster_kinds = {d.kind for d in detected if d.aster_input}
+        self.aster_button.setVisible(bool(self.aster_kinds))
+        previous_routes = {(d.id, tuple(d.handles)) for d in self.devices if d.aster_input}
+        self.devices = bind_session_devices(detected, self.aster_selections())
+        current_routes = {(d.id, tuple(d.handles)) for d in self.devices if d.aster_input}
+        if previous_routes and previous_routes != current_routes:
+            self.stop_all()
+            self.physical_held.clear()
         while self.cards.count():
             item = self.cards.takeAt(0)
             if item.widget():
@@ -263,7 +278,7 @@ class StudioWindow(MainWindow):
             self.cards.addWidget(label("Conecta un ratón o teclado y pulsa Detectar dispositivos.", "muted"), 0, 0)
         self.device_count.setText(f"{len(self.devices)} periféricos detectados")
         if self.device:
-            current = next((d for d in self.devices if d.id == self.device.id), None)
+            current = next((d for d in self.devices if d.id == self.device.id and not d.inventory_only), None)
             self.connection_label.setText("● CONECTADO" if current else "○ DESCONECTADO")
             if current:
                 renamed = (self.device.name, self.device.button_count) != (current.name, current.button_count)
@@ -273,7 +288,68 @@ class StudioWindow(MainWindow):
                     self.canvas.configure(current, self.canvas.names)
             else:
                 self.stop_all()
+                if any(d.id == self.device.id for d in self.aster_inventory):
+                    self.go_home()
         self.schedule_auto_g502()
+
+    def aster_selections(self):
+        if self.aster_workplace is None:
+            return getattr(self, '_aster_session_selections', {})
+        settings = self.preferences()
+        return {kind: settings.value(f'aster/{self.aster_workplace}/{kind}', '', type=str)
+                for kind in self.aster_kinds}
+
+    def configure_aster_devices(self):
+        dialog = QDialog(self)
+        workplace = f'puesto {self.aster_workplace}' if self.aster_workplace else 'esta sesión'
+        dialog.setWindowTitle(f'ASTER · {workplace}')
+        layout = QFormLayout(dialog)
+        layout.addRow(label('Selecciona el ratón y el teclado asignados a este puesto en ASTER. '
+                            'LogiGian64 usará sus modelos para configurar la entrada de la sesión.', 'muted', True))
+        choices = {}
+        previous = self.aster_selections()
+        for kind, caption in (('mouse', 'Ratón'), ('keyboard', 'Teclado')):
+            if kind not in self.aster_kinds:
+                continue
+            combo = QComboBox()
+            combo.addItem('Entrada genérica de ASTER', '')
+            for device in self.aster_inventory:
+                if device.kind == kind:
+                    combo.addItem(f'{device.name} ({device.vid}:{device.pid})', device.id)
+            identity = previous.get(kind, '')
+            selected = combo.findData(identity)
+            if selected == -1:
+                combo.addItem('Periférico guardado · desconectado', identity)
+                selected = combo.count() - 1
+            combo.setCurrentIndex(selected)
+            choices[kind] = combo
+            layout.addRow(caption, combo)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        selections = {kind: combo.currentData() for kind, combo in choices.items()}
+        if selections == previous:
+            return
+        if self.g502 and selections.get('mouse') != previous.get('mouse'):
+            if not self.g502.close():
+                return
+            self.g502 = None
+        self.stop_all()
+        self.physical_held.clear()
+        if self.aster_workplace is None:
+            self._aster_session_selections = selections
+        else:
+            settings = self.preferences()
+            for kind, identity in selections.items():
+                settings.setValue(f'aster/{self.aster_workplace}/{kind}', identity)
+            settings.sync()
+            if settings.status() != QSettings.Status.NoError:
+                self.error('No se pudo guardar el vínculo de este puesto de ASTER.')
+                return
+        self.refresh_devices()
 
     def build_detail(self):
         page = QWidget()
@@ -571,6 +647,8 @@ class StudioWindow(MainWindow):
         self.stack.addWidget(page)
 
     def open_device(self, device):
+        if device.inventory_only:
+            return
         super().open_device(device)
         self.lighting_panel.load_device(device)
         self.canvas.configure(device)
@@ -588,7 +666,6 @@ class StudioWindow(MainWindow):
     def identify_device_model(self):
         if not self.device:
             return
-        from PySide6.QtWidgets import QFormLayout, QDialogButtonBox
         from .device_identity import save_identity
         dialog = QDialog(self)
         dialog.setWindowTitle('Identificar periférico')

@@ -495,17 +495,25 @@ class HubCard(QFrame):
         title_label.setMinimumHeight(48)
         layout.addWidget(title_label)
         layout.addWidget(ConnectionLabel())
-        if device.kind == 'mouse':
+        if device.inventory_only:
+            layout.addWidget(label('Inventario del equipo · puesto sin verificar', 'muted', True))
+        elif device.aster_input and device.vid:
+            layout.addWidget(label('Vinculado a la entrada de este puesto ASTER', 'muted', True))
+        elif device.kind == 'mouse':
             text = ('11 controles físicos · G502 HERO' if (device.vid, device.pid) == ('046D', 'C08B') else
                     f'{device.button_count} botones informados por Windows' if device.button_count else 'Cantidad de botones no disponible')
             layout.addWidget(label(text, 'muted', True))
         art = HardwareArt(device)
         art.setMinimumSize(160, 240)
         layout.addWidget(art, 1)
-        layout.addWidget(button("CONFIGURAR", lambda: self.selected.emit(device), True))
+        configure = button("SOLO INVENTARIO" if device.inventory_only else "CONFIGURAR",
+                           lambda: self.selected.emit(device), True)
+        configure.setEnabled(not device.inventory_only)
+        layout.addWidget(configure)
 
     def mouseDoubleClickEvent(self, event):
-        self.selected.emit(self.device)
+        if not self.device.inventory_only:
+            self.selected.emit(self.device)
 
 
 class AssignmentPanel(QFrame):

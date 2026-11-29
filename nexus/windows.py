@@ -7,6 +7,7 @@ from dataclasses import dataclass, asdict
 import hashlib
 import re
 import threading
+from uuid import UUID
 import winreg
 
 U32 = C.c_uint32
@@ -16,6 +17,11 @@ user32 = C.WinDLL("user32", use_last_error=True)
 kernel32 = C.WinDLL("kernel32", use_last_error=True)
 hid = C.WinDLL("hid", use_last_error=True)
 cfgmgr32 = C.WinDLL('cfgmgr32', use_last_error=True)
+
+HID_INTERFACE = '4d1e55b2-f16f-11cf-88cb-001111000030'
+INPUT_INTERFACES = {'mouse': '378de44c-56ef-11d1-bc8c-00a0c91405dd',
+                    'keyboard': '884b96c3-56ef-11d1-bc8c-00a0c91405dd'}
+ASTER_INPUT_PREFIX = '\\\\?\\root#mutenx_device#'
 
 
 class RAWINPUTDEVICELIST(C.Structure):
@@ -121,6 +127,10 @@ cfgmgr32.CM_Get_Device_IDW.argtypes = [U32, W.LPWSTR, U32, U32]
 for func in (cfgmgr32.CM_Locate_DevNodeW, cfgmgr32.CM_Get_Parent,
              cfgmgr32.CM_Get_Device_ID_Size, cfgmgr32.CM_Get_Device_IDW):
     func.restype = U32
+cfgmgr32.CM_Get_Device_Interface_List_SizeW.argtypes = [C.POINTER(U32), W.LPVOID, W.LPCWSTR, U32]
+cfgmgr32.CM_Get_Device_Interface_List_SizeW.restype = U32
+cfgmgr32.CM_Get_Device_Interface_ListW.argtypes = [W.LPVOID, W.LPCWSTR, W.LPWSTR, U32, U32]
+cfgmgr32.CM_Get_Device_Interface_ListW.restype = U32
 
 MOUSE_FLAGS = {"left": (0x2, 0x4), "right": (0x8, 0x10), "middle": (0x20, 0x40),
                "x1": (0x80, 0x100), "x2": (0x80, 0x100)}
@@ -238,6 +248,21 @@ def virtual_ancestry(ancestry):
     return any(instance.upper().startswith(prefixes) for instance in ancestry)
 
 
+def present_interface_paths(interface):
+    guid = (U32 * 4).from_buffer_copy(UUID(interface).bytes_le)
+    for _ in range(4):
+        size = U32()
+        if cfgmgr32.CM_Get_Device_Interface_List_SizeW(C.byref(size), guid, None, 0) or not size.value:
+            break
+        buffer = C.create_unicode_buffer(size.value)
+        result = cfgmgr32.CM_Get_Device_Interface_ListW(guid, None, buffer, size, 0)
+        if result == 0:
+            return [path for path in buffer[:].split('\0') if path]
+        if result != 0x1A:  # CR_BUFFER_SMALL: an interface arrived during enumeration.
+            break
+    return []
+
+
 @dataclass
 class Device:
     id: str
@@ -251,6 +276,8 @@ class Device:
     virtual: bool = False
     identification: str = ''
     button_count: int | None = None
+    inventory_only: bool = False
+    aster_input: bool = False
 
     def to_dict(self):
         return asdict(self)
@@ -279,7 +306,7 @@ def separate_input_collections(collections, identities):
         mouse, keyboard = roles.get('mouse'), roles.get('keyboard')
         known_mouse = mouse and ((mouse.vid, mouse.pid) in {('046D','C08B'), ('30FA','0400')} or
                                 isinstance(identities.get(identity), dict) and identities[identity].get('kind') == 'mouse')
-        if mouse and keyboard and known_mouse:
+        if mouse and keyboard and known_mouse and mouse.inventory_only == keyboard.inventory_only:
             mouse.paths.extend(keyboard.paths)
             mouse.handles.extend(keyboard.handles)
             result.append(mouse)
@@ -291,7 +318,7 @@ def separate_input_collections(collections, identities):
             record = identities.get(keyboard.id, {})
             if not isinstance(record, dict):
                 record = {}
-            if (record.get('receiver_keyboard_only') is True and
+            if (not mouse.inventory_only and record.get('receiver_keyboard_only') is True and
                     (record.get('vid'),record.get('pid'),record.get('kind')) == (keyboard.vid,keyboard.pid,'keyboard') and
                     identity not in _receiver_mouse_activity):
                 pending.update({handle:identity for handle in mouse.handles})
@@ -323,18 +350,21 @@ def enumerate_devices(include_virtual=False) -> list[Device]:
         raise OSError("Los dispositivos cambian continuamente. Vuelve a actualizar.")
     devices: dict[tuple[str, str], Device] = {}
     identities = load_identities()
-    for item in array[:result]:
-        if item.kind not in (0, 1):
-            continue
-        path = raw_name(item.handle)
-        if not path:
-            continue
+    def add_collection(path, kind, handle=None):
+        inventory_only = handle is None
         virtual = virtual_ancestry(device_ancestry(path))
-        if virtual and not include_virtual:
-            continue
-        kind = "mouse" if item.kind == 0 else "keyboard"
+        if virtual and (inventory_only or not include_virtual):
+            return
         match = re.search(r"vid_([0-9a-f]{4}).*?pid_([0-9a-f]{4})", path, re.I)
         vid, pid = (x.upper() for x in match.groups()) if match else ("", "")
+        if inventory_only and not vid:
+            return
+        # Container ID groups composite collections without merging identical units.
+        identity = hashlib.sha256(container_id(path).upper().encode()).hexdigest()[:24]
+        collection = (identity, kind)
+        device = devices.get(collection)
+        if inventory_only and device and not device.inventory_only:
+            return
         product, maker = device_strings(path)
         brand = {"046D": "Logitech", "1532": "Razer", "1B1C": "Corsair", "1038": "SteelSeries",
                  "0951": "HyperX", "258A": "Dispositivo HID", "05AC": "Apple"}.get(vid, "HID")
@@ -347,24 +377,39 @@ def enumerate_devices(include_virtual=False) -> list[Device]:
         if kind == "mouse" and (vid, pid) == ("30FA", "0400"):
             name = "KNUP KP-V84"
             maker = "KNUP"
-        # Container ID groups composite collections without merging identical units.
-        identity = hashlib.sha256(container_id(path).upper().encode()).hexdigest()[:24]
-        collection = (identity, kind)
-        if collection not in devices:
-            devices[collection] = Device(identity, name, kind, maker or brand, vid, pid, [path], [int(item.handle)], virtual)
-        else:
-            device = devices[collection]
-            device.paths.append(path)
-            device.handles.append(int(item.handle))
-        if kind == 'mouse':
-            count = mouse_button_count(item.handle)
-            previous = devices[collection].button_count
-            devices[collection].button_count = max(previous or 0, count or 0) or None
+        aster_input = path.casefold().startswith(ASTER_INPUT_PREFIX)
+        if aster_input:
+            name = 'Ratón de esta sesión (ASTER)' if kind == 'mouse' else 'Teclado de esta sesión (ASTER)'
+        if device is None:
+            device = devices[collection] = Device(identity, name, kind, maker or brand, vid, pid, [], [], virtual,
+                                                  inventory_only=inventory_only, aster_input=aster_input)
+        device.paths.append(path)
+        if handle is not None:
+            device.handles.append(handle)
+            if kind == 'mouse':
+                count = mouse_button_count(handle)
+                device.button_count = max(device.button_count or 0, count or 0) or None
+
+    for item in array[:result]:
+        if item.kind not in (0, 1):
+            continue
+        path = raw_name(item.handle)
+        if path:
+            add_collection(path, 'mouse' if item.kind == 0 else 'keyboard', int(item.handle))
+
+    if any(device.aster_input for device in devices.values()):
+        # ASTER routes input through session handles, while PnP enumerates the whole PC.
+        # Inventory entries may belong to another workplace and never receive a raw handle.
+        hid_paths = {path.rsplit('#', 1)[0].casefold(): path for path in present_interface_paths(HID_INTERFACE)}
+        for kind, interface in INPUT_INTERFACES.items():
+            for path in present_interface_paths(interface):
+                if path.casefold().startswith('\\\\?\\hid#'):
+                    add_collection(hid_paths.get(path.rsplit('#', 1)[0].casefold(), path), kind)
     grouped = separate_input_collections(devices, identities)
     resolve_identities(grouped, identities)
     from .device_catalog import apply_catalog
     apply_catalog(grouped)
-    return sorted(grouped, key=lambda d: (d.kind != "mouse", d.name.casefold(), d.id))
+    return sorted(grouped, key=lambda d: (d.inventory_only, d.kind != "mouse", d.name.casefold(), d.id))
 
 
 def register_input(hwnd: int):

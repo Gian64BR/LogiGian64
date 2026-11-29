@@ -249,11 +249,75 @@ class DeviceDetectionTests(unittest.TestCase):
             self.assertEqual(len(diagnostic), 3)
             self.assertEqual([d.handles for d in diagnostic if d.virtual], [[103]])
 
+    def test_aster_lists_physical_devices_without_routing_session_events_to_them(self):
+        mouse_interface = win.INPUT_INTERFACES['mouse']
+        aster = rf'\\?\ROOT#MUTENX_DEVICE#0000#{{{mouse_interface}}}\MOUSE'
+        g502 = r'\\?\HID#VID_046D&PID_C08B&MI_00#instance'
+        interfaces = {mouse_interface: [aster, f'{g502}#{{{mouse_interface}}}'],
+                      win.HID_INTERFACE: [f'{g502}#{{{win.HID_INTERFACE}}}']}
+
+        def enumerate_raw(array, count, size):
+            count._obj.value = 1
+            if array is None:
+                return 0
+            array[0].handle, array[0].kind = 501, 0
+            return 1
+
+        with patch.object(win.user32, 'GetRawInputDeviceList', side_effect=enumerate_raw), \
+             patch.object(win, 'raw_name', return_value=aster), \
+             patch.object(win, 'present_interface_paths', side_effect=lambda guid: interfaces.get(guid, [])), \
+             patch.object(win, 'device_strings', return_value=('G502 HERO', 'Logitech')), \
+             patch.object(win, 'device_ancestry', return_value=[]), \
+             patch.object(win, 'mouse_button_count', return_value=5), \
+             patch('nexus.device_identity.load_identities', return_value={}):
+            devices = win.enumerate_devices()
+
+        self.assertEqual(len(devices), 2)
+        physical = next(device for device in devices if device.inventory_only)
+        self.assertEqual((physical.vid, physical.pid, physical.handles), ('046D', 'C08B', []))
+        self.assertEqual(physical.paths, interfaces[win.HID_INTERFACE])
+        session = next(device for device in devices if device.aster_input)
+        self.assertIs(devices[0], session)
+        self.assertEqual((session.vid, session.pid, session.handles), ('', '', [501]))
+        self.assertFalse(session.inventory_only)
+
     def test_unknown_and_physical_root_ancestors_are_not_hidden(self):
         self.assertFalse(win.virtual_ancestry([]))
         self.assertFalse(win.virtual_ancestry(['HID\\VID_046D&PID_C232', 'USB\\VID_046D&PID_C232', 'ROOT\\SYSTEM\\1']))
         self.assertFalse(win.virtual_ancestry(['BTHENUM\\KEYBOARD', 'ROOT\\SYSTEM\\1']))
         self.assertTrue(win.virtual_ancestry(['HID\\KEYBOARD', 'lghubdevice\\virtual']))
+
+    def test_aster_device_selection_is_per_workplace_and_preserves_physical_identity(self):
+        app = QApplication.instance() or QApplication([])
+        mouse = win.Device('physical-mouse', 'G502 HERO', 'mouse', 'Logitech', '046D', 'C08B', ['physical'], [], inventory_only=True)
+        proxy = win.Device('session-mouse', 'Ratón de esta sesión (ASTER)', 'mouse', 'HID', '', '', ['proxy'], [501],
+                           button_count=3, aster_input=True)
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(win, 'enumerate_devices', return_value=[proxy, mouse]), \
+             patch('nexus.studio.workplace_number', return_value=1) as workplace:
+            window = StudioWindow(Store(Path(directory)))
+            try:
+                self.assertEqual(window.devices, [proxy])
+                settings = window.preferences()
+                settings.setValue('aster/1/mouse', mouse.id)
+                settings.sync()
+                window.refresh_devices()
+                self.assertEqual(len(window.devices), 1)
+                device = window.devices[0]
+                self.assertEqual((device.id, device.name, device.paths, device.handles),
+                                 (mouse.id, mouse.name, mouse.paths, proxy.handles))
+                self.assertTrue(device.aster_input)
+                self.assertFalse(device.inventory_only)
+                self.assertEqual(mouse.handles, [])
+                workplace.return_value = 2
+                window.refresh_devices()
+                self.assertEqual(window.devices, [proxy])
+                workplace.return_value = 1
+                with patch.object(win, 'enumerate_devices', return_value=[proxy]):
+                    window.refresh_devices()
+                self.assertEqual(window.devices, [proxy])
+            finally:
+                window.exit_application()
 
     def test_native_parent_walk_uses_present_nodes_and_reaches_virtual_parent(self):
         nodes = {1: 'HID\\LEAF\\INSTANCE', 2: 'LGHUBDEVICE\\VIRTUAL\\INSTANCE', 3: 'ROOT\\SYSTEM\\1'}

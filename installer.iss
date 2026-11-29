@@ -38,6 +38,9 @@ Source: "stop-logigian64.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "stop-logigian64.ps1"; Flags: dontcopy
 Source: "dist\LogiGian64.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "assets\logigian64-logo.png"; DestDir: "{app}\assets"; Flags: ignoreversion
+Source: "docs\media\logigian64-asignaciones.png"; DestDir: "{app}\docs\media"; Flags: ignoreversion
+Source: "docs\media\logigian64-social.png"; DestDir: "{app}\docs\media"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs

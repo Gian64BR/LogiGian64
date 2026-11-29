@@ -37,7 +37,7 @@ Windows puede mostrar un aviso de editor desconocido. Comprueba los archivos con
 
 ### Linux (versión de prueba)
 
-Windows y Linux comparten la versión **0.3.1** y se distribuyen en
+Windows y Linux comparten la versión **0.3.3** y se distribuyen en
 [una sola Release](https://github.com/Gian64BR/LogiGian64/releases/latest).
 Descarga el `.exe` para Windows, el `.deb` x64 para Ubuntu 24.04/Mint 22 o el
 archivo `Linux-source.tar.gz` para instalar desde fuentes en Debian y otras versiones.

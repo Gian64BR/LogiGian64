@@ -57,7 +57,8 @@ class NativeInput(QAbstractNativeEventFilter):
                             self.events.changed.emit()
                         else:
                             self.events.input.emit(handle, event)
-            elif msg.message == 0xFE:
+            elif msg.message == 0xFE or (msg.message == 0x0219 and msg.wParam == 7):
+                # WM_INPUT_DEVICE_CHANGE or WM_DEVICECHANGE / DBT_DEVNODES_CHANGED.
                 self.events.changed.emit()
         except Exception as error:
             logging.exception("Raw Input")
@@ -554,7 +555,7 @@ class MainWindow(QMainWindow):
                     self.finish_recording()
 
     def open_device(self, device):
-        if not self.leave_editor():
+        if device.inventory_only or not self.leave_editor():
             return
         self.device = device
         self.device_title.setText(device.name)
@@ -1081,7 +1082,7 @@ class MainWindow(QMainWindow):
                 except (ValueError, OSError) as error:
                     self.status('No se pudo recuperar el DPI del perfil: ' + str(error))
         for device in self.devices:
-            if device.kind != 'mouse':
+            if device.kind != 'mouse' or device.inventory_only:
                 continue
             speed = self.profile_sensitivity(device.id).get('pointer_speed')
             if speed is not None:
@@ -1127,7 +1128,7 @@ class MainWindow(QMainWindow):
                 self.g502 = None
             elif self.g502.needs_restore:
                 return
-        device = next((d for d in self.devices if (d.vid, d.pid) == ('046D', 'C08B')
+        device = next((d for d in self.devices if (d.vid, d.pid) == ('046D', 'C08B') and not d.inventory_only and not d.aster_input
                        and (d.id, tuple(d.handles)) not in self._auto_g502_attempted), None)
         if device:
             self._auto_g502_attempted.add((device.id, tuple(device.handles)))
@@ -1231,6 +1232,8 @@ class MainWindow(QMainWindow):
         self.start_g502(self.device)
 
     def start_g502(self, device, automatic=False):
+        if device.inventory_only:
+            return
         from .g502 import G502Session
         self._g502_generation += 1
         self._g502_reconnect_waits = 0

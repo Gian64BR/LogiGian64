@@ -1129,7 +1129,9 @@ class MainWindow(QMainWindow):
                 self.g502 = None
             elif self.g502.needs_restore:
                 return
-        device = next((d for d in self.devices if (d.vid, d.pid) == ('046D', 'C08B') and not d.inventory_only and not d.aster_input
+        # Studio lists ASTER input under the physical model assigned to this
+        # workplace. That model uses HID++ for G buttons without physical raw handles.
+        device = next((d for d in self.devices if (d.vid, d.pid) == ('046D', 'C08B') and d.kind == 'mouse' and not d.inventory_only
                        and (d.id, tuple(d.handles)) not in self._auto_g502_attempted), None)
         if device:
             self._auto_g502_attempted.add((device.id, tuple(device.handles)))

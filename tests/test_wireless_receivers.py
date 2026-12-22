@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 from PySide6.QtWidgets import QApplication
 from nexus import windows as win
-from nexus.device_identity import save_identity, load_identities
+from nexus.device_identity import save_identity, load_identities, resolve_identities
 from nexus.studio_widgets import reference_image, AssignmentCanvas
 
 
@@ -86,6 +86,25 @@ class WirelessReceiverTests(unittest.TestCase):
             self.assertEqual(reference_image(device).name, 'havit-kb830wb.png')
             other = next(d for d in win.separate_input_collections(self.collections('different-receiver'),records) if d.kind=='keyboard')
             self.assertEqual(reference_image(other).name, 'generic-keyboard.png')
+
+    def test_confirmed_havit_pair_stays_separate_and_remembers_ports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'identities.json'
+            devices = win.separate_input_collections(self.collections(), {})
+            for device in devices:
+                save_identity(device, 'Havit', 'KB830WB' if device.kind == 'keyboard' else 'Mouse inalámbrico',
+                              path, remember_ports=True)
+            records = load_identities(path)
+            for receiver in ('receiver', 'new-port'):
+                devices = win.separate_input_collections(self.collections(receiver), records)
+                resolve_identities(devices, records)
+                by_kind = {d.kind: d for d in devices}
+                self.assertEqual(len(devices), 2)
+                self.assertEqual(by_kind['keyboard'].name, 'Havit KB830WB')
+                self.assertEqual(by_kind['mouse'].name, 'Havit Mouse inalámbrico')
+                self.assertEqual(by_kind['keyboard'].handles, [20])
+                self.assertEqual(by_kind['mouse'].handles, [10])
+                self.assertEqual(reference_image(by_kind['mouse']).name, 'havit-wireless-mouse.png')
 
     def test_havit_photo_targets_are_on_keyboard_and_do_not_include_mouse(self):
         app = QApplication.instance() or QApplication([])

@@ -1,3 +1,3 @@
 """LogiGian64 — independent Windows peripheral and macro studio."""
 
-__version__ = "0.3.5"
+__version__ = "0.3.7"

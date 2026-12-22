@@ -1,5 +1,6 @@
 import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+from dataclasses import replace
 from pathlib import Path
 import tempfile
 import threading
@@ -70,6 +71,28 @@ class AutomaticG502Tests(unittest.TestCase):
         self.window.auto_connect_g502()
         self.factory.assert_not_called()
 
+    def test_aster_starts_only_the_g502_assigned_to_this_workplace(self):
+        inventory = replace(self.device, handles=[], inventory_only=True)
+        another_mouse = replace(inventory, id='b' * 24)
+        aster_mouse = win.Device('c' * 24, 'Ratón de esta sesión (ASTER)', 'mouse', 'HID', '', '', [], [456],
+                                aster_input=True)
+        self.window.store.active['bindings'] = [dict(device_id=self.device.id, enabled=True,
+            macro_id='macro', trigger=dict(type='gbutton', button=3))]
+        with patch.object(win, 'enumerate_devices', return_value=[another_mouse, inventory, aster_mouse]), \
+                patch.object(self.window, 'aster_selections', return_value={}) as selections:
+            self.window.refresh_devices()
+            self.enable()
+            self.factory.assert_not_called()
+
+            selections.return_value = {'mouse': inventory.id}
+            self.window.refresh_devices()
+            self.window.auto_connect_g502()
+
+        self.factory.assert_called_once()
+        self.assertEqual(self.sessions[0].device.id, inventory.id)
+        self.assertTrue(self.sessions[0].device.aster_input)
+        self.sessions[0].start.assert_called_once_with({3})
+
     def test_emergency_stop_and_manual_disconnect_are_respected(self):
         for emergency in (True, False):
             with self.subTest(emergency=emergency):
@@ -111,7 +134,6 @@ class AutomaticG502Tests(unittest.TestCase):
             self.assertTrue(self.window._auto_g502_suspended)
 
     def test_quick_unplug_replug_recovers_without_old_errors_disabling_new_session(self):
-        from dataclasses import replace
         self.enable()
         old = self.sessions[0]
         self.window.devices = []

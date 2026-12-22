@@ -1,39 +1,28 @@
-# LogiGian64 0.3.5 — Windows y Linux
+# LogiGian64 0.3.7 — Windows y Linux
 
-## Cambios desde la v0.3.3
+## Cambios desde la v0.3.5
 
-- **Detección en Windows.** En **Detectar dispositivos** puedes actualizar por separado el inventario de ratones y teclados, identificar su modelo y, en ASTER, asignarlos al puesto. El inventario incluye dispositivos HID, USB, ACPI y Bluetooth compatibles.
-- **Vínculos en ASTER.** Se agrupan las entradas que corresponden al mismo periférico y se puede reconocer la entrada del puesto cuando se usa por primera vez. Las tarjetas indican si el dispositivo está vinculado, usa la entrada compartida o espera una señal.
-- **Ratón compartido en ASTER.** Cuando Raw Input no identifica el origen, el ratón genérico elegido puede usar la entrada de Windows del puesto para el botón central y los laterales 4 y 5. La escucha se activa durante el aprendizaje y mientras haya asignaciones activas para ese ratón. La alternativa excluye las pulsaciones generadas por software y los clics principales. El G502 HERO usa su ruta HID++ para los botones G.
-- **Asignaciones más precisas.** Para guardar una macro en el botón central o lateral de un ratón genérico, pulsa y suelta el botón solicitado. Si cambia la entrada durante el aprendizaje, se vuelve a pedir la confirmación.
+- **Teclado HAVIT KB830WB.** Imagen del teclado y objetivos de asignación F1–F12.
+- **Ratón inalámbrico HAVIT.** Imagen del modelo blanco y objetivos para los clics principales y la rueda. Puedes identificar el modelo con «HAVIT Mouse inalámbrico» en el menú de dispositivos.
+- **Receptores inalámbricos compartidos en Windows.** Se conservan el teclado y el ratón como dispositivos independientes cuando ambos se identifican por separado. La identificación del usuario puede recordarse al cambiar de puerto USB cuando la coincidencia es única. El receptor 1EA7:0066 puede usar descriptores genéricos, por lo que la confirmación del modelo se guarda en cada equipo.
+- **Windows con ASTER.** Los botones G del G502 HERO asignado al puesto se activan automáticamente al abrir LogiGian64 o al iniciar sesión con la aplicación en la bandeja, según las asignaciones del perfil activo.
+- **Linux.** La edición de prueba incluye las imágenes HAVIT y mantiene la identificación local de modelos y la activación automática del G502 HERO con evdev/uinput.
 
-Linux recibe la versión 0.3.5 como parte de la misma Release y continúa en prueba con evdev/uinput.
-
-## Qué descargar
+## Descargas
 
 | Sistema | Archivo |
 |---|---|
 | Windows 10/11 x64 | `LogiGian64-Setup.exe` |
-| Windows portable | `LogiGian64-0.3.5-Windows-x64.zip` |
-| Ubuntu 24.04 / Linux Mint 22, amd64 | `LogiGian64-0.3.5-amd64.deb` |
-| Debian y otras versiones de Linux | `LogiGian64-0.3.5-Linux-source.tar.gz` |
+| Windows portable | `LogiGian64-0.3.7-Windows-x64.zip` |
+| Ubuntu 24.04 / Linux Mint 22, amd64 | `LogiGian64-0.3.7-amd64.deb` |
+| Debian y otras versiones de Linux | `LogiGian64-0.3.7-Linux-source.tar.gz` |
 
-También se incluyen las fuentes de Windows, los manifiestos de ambas plataformas
-y un único `SHA256SUMS.txt`. Las fuentes completas de ambas plataformas están en
-la etiqueta Git `v0.3.5`.
+Los paquetes incluyen fuentes, manifiestos y un archivo común `SHA256SUMS.txt`.
 
-## Instalación de Linux y alcance
+## Validación y alcance de Linux
 
-Consulta [la guía de Linux](https://github.com/Gian64BR/LogiGian64/blob/v0.3.5/linux/README-LINUX.md)
-para instalar y habilitar los permisos como usuario normal. El `.deb` requiere
-amd64 y glibc 2.39 o posterior; para otras versiones se ofrece la instalación desde fuentes.
+Se ejecutaron 166 pruebas en Windows y 89 en Linux. Se comprobó la detección del conjunto HAVIT conectado en Windows y la presentación de sus imágenes en ambas ediciones.
 
-En Linux queda pendiente validar el G502 físico (botones, DPI, frecuencia y RGB).
-El texto automático admite ASCII con distribución US. Unicode y otras distribuciones
-de teclado quedan pendientes. La velocidad global del puntero se configura en el
-escritorio Linux. Debian y otras versiones necesitan validación en un escritorio real.
+El `.deb` requiere amd64 y glibc 2.39 o posterior. La [guía de Linux](https://github.com/Gian64BR/LogiGian64/blob/v0.3.7/linux/README-LINUX.md) explica la instalación y los permisos de usuario.
 
-Se ejecutaron 164 pruebas en Windows y 89 en Linux. En Ubuntu 24.04 bajo WSL se
-comprobaron la apertura del paquete, el inicio automático y el cierre con liberación
-del bloqueo. La validación de las asignaciones en ASTER incluye pruebas automatizadas
-de la pulsación y liberación del botón.
+Queda pendiente validar físicamente en Linux el conjunto HAVIT y el G502 (botones, DPI, frecuencia y RGB). El texto automático admite ASCII con distribución US. La velocidad global del puntero se configura desde el escritorio. Otras distribuciones y versiones de Linux requieren validación en un escritorio real.

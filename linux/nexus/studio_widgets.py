@@ -157,7 +157,10 @@ class ProfileCard(QFrame):
 
 
 def reference_image(device, side=False):
-    from .keyboard_support import is_kumara, is_havit_kb830wb
+    from .keyboard_support import is_kumara, is_havit_kb830wb, is_havit_wireless_mouse
+    if is_havit_wireless_mouse(device):
+        root = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent.parent))
+        return root / 'assets' / 'havit-wireless-mouse.png'
     if is_havit_kb830wb(device):
         root = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent.parent))
         return root / 'assets' / 'havit-kb830wb.png'
@@ -696,7 +699,13 @@ class AssignmentCanvas(QWidget):
                     coords['Lateral 4'] = (.06, .5)
                 if count >= 5:
                     coords['Lateral 5'] = (.06, .36)
-            if knup:
+            from .keyboard_support import is_havit_wireless_mouse
+            havit_mouse = is_havit_wireless_mouse(self.device)
+            if havit_mouse:
+                # The receiver advertises additional HID buttons, but the
+                # photographed mouse has no physical side buttons.
+                coords = {"Principal": (.25, .22), "Secundario": (.75, .22), "Central": (.50, .20)}
+            elif knup:
                 coords = ({"Lateral 4": (.58, .56), "Lateral 5": (.44, .59)} if self.side else
                           {"Principal": (.32, .25), "Secundario": (.68, .25), "Central": (.50, .24)})
             if self.art.bundled_g502:
@@ -717,7 +726,7 @@ class AssignmentCanvas(QWidget):
                               for slot, (px, py) in coords.items()}
                 coords = {slot: (1-py, px) for slot, (px, py) in coords.items()}
             # Use the actual integer widget rectangle used to paint the image.
-            rect = self.art.geometry()
+            rect = self.art.fitted_rect().translated(self.art.pos()) if havit_mouse else self.art.geometry()
             self.points = {slot: QPointF(rect.x() + px * rect.width(), rect.y() + py * rect.height())
                            for slot, (px, py) in coords.items()}
         self.update()

@@ -16,3 +16,8 @@ def is_havit_kb830wb(device):
     import re
     name = re.sub(r'[^a-z0-9]', '', device.name.casefold())
     return device.kind == 'keyboard' and 'havit' in name and 'kb830wb' in name
+
+
+def is_havit_wireless_mouse(device):
+    name = device.name.casefold()
+    return device.kind == 'mouse' and 'havit' in name and ('mouse inalámbrico' in name or 'wireless mouse' in name)

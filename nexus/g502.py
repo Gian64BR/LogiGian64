@@ -1,7 +1,7 @@
 """G502 HERO volatile host control through HID++ 0x8100 / 0x8110.
 
 No flash or onboard profile writes. Maps and mode are snapshotted and restored.
-Only activated by an explicit user action and only while G HUB's agent is absent.
+Activated automatically or on request, while G HUB's agent is absent.
 """
 from __future__ import annotations
 

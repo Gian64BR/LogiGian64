@@ -313,21 +313,30 @@ def separate_input_collections(collections, identities):
         by_container.setdefault(identity, {})[kind] = device
     for identity, roles in by_container.items():
         mouse, keyboard = roles.get('mouse'), roles.get('keyboard')
+        keyboard_id = hashlib.sha256((identity + '|keyboard').encode()).hexdigest()[:24]
+        keyboard_record = identities.get(keyboard_id)
+        confirmed_keyboard = keyboard and isinstance(keyboard_record, dict) and (
+            keyboard_record.get('vid'), keyboard_record.get('pid'), keyboard_record.get('kind')) == (
+            keyboard.vid, keyboard.pid, 'keyboard')
+        mouse_record = identities.get(identity)
+        confirmed_mouse = mouse and isinstance(mouse_record, dict) and (
+            mouse_record.get('vid'), mouse_record.get('pid'), mouse_record.get('kind')) == (
+            mouse.vid, mouse.pid, 'mouse')
         known_mouse = mouse and ((mouse.vid, mouse.pid) in {('046D','C08B'), ('30FA','0400')} or
-                                isinstance(identities.get(identity), dict) and identities[identity].get('kind') == 'mouse')
+                                confirmed_mouse and not confirmed_keyboard)
         if mouse and keyboard and known_mouse and mouse.inventory_only == keyboard.inventory_only:
             mouse.paths.extend(keyboard.paths)
             mouse.handles.extend(keyboard.handles)
             result.append(mouse)
             continue
         if mouse and keyboard:
-            keyboard.id = hashlib.sha256((identity + '|keyboard').encode()).hexdigest()[:24]
+            keyboard.id = keyboard_id
             if 'mouse' in keyboard.name.casefold() or 'ratón' in keyboard.name.casefold():
                 keyboard.name = f'Teclado USB · {keyboard.vid}:{keyboard.pid}'
             record = identities.get(keyboard.id, {})
             if not isinstance(record, dict):
                 record = {}
-            if (not mouse.inventory_only and record.get('receiver_keyboard_only') is True and
+            if (not mouse.inventory_only and not confirmed_mouse and record.get('receiver_keyboard_only') is True and
                     (record.get('vid'),record.get('pid'),record.get('kind')) == (keyboard.vid,keyboard.pid,'keyboard') and
                     identity not in _receiver_mouse_activity):
                 pending.update({handle:identity for handle in mouse.handles})
